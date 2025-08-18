@@ -6,7 +6,7 @@ from design.class_node import ClassNode
 from design.loop_node import LoopNode
 from design.function_node import FunctionNode
 from design.field_node import FieldNode
-
+from design.assign_node import AssignNode
 
 class PythonDW:
     """Python Design Wizard API"""
@@ -48,6 +48,15 @@ class PythonDW:
         if entity is None:
             entity = ""
         return entity
+    
+    def get_entity_by_ast_node(self, target_node):
+        for candidates in self.entities.values():
+            if not isinstance(candidates, list):
+                candidates = [candidates]
+            for entity in candidates:
+                if entity.ast_node is target_node:
+                    return entity
+        return None
 
     def get_entity_by_type(self, type_entity):
         entities_return_fields = []
@@ -88,13 +97,25 @@ class PythonDW:
             if node == loop.get_ast_node():
                 return True
 
+            
+    def check_entity_exists(self, node, type_entity):
+        entity_list = self.entities.get(type_entity)
+
+        if entity_list is None:
+            return False
+
+        for e in entity_list:
+            if node == e.get_ast_node():
+                return True
+
     """ Returning nodes functions """
 
     def get_all_elements_file(self, key):
         list_elements = []
-        for node in ast.walk(self.ast_tree):
-            if isinstance(node, self.ast_elements_dict[key]):
-                list_elements.append(node)
+        if key in self.ast_elements_dict:
+            for node in ast.walk(self.ast_tree):
+                if isinstance(node, self.ast_elements_dict[key]):
+                    list_elements.append(node)
         return list_elements
 
     def get_everything(self):
@@ -115,7 +136,8 @@ class PythonDW:
                self.get_all_elements_file('subscript') + \
                self.get_all_elements_file('if') + \
                self.get_all_elements_file('expression') + \
-               self.get_all_elements_file('print')
+               self.get_all_elements_file('print') + \
+               self.get_all_elements_file('return')
 
     def get_all_classes(self):
         return self.get_all_elements_file('class')
@@ -274,17 +296,16 @@ class PythonDW:
         # parent = node.parent
         # grand_parent = {}
         field_node = {}
-
         # if not isinstance(parent, ast.Module):
         #     grand_parent = parent.parent
 
         if isinstance(node, self.ast_elements_dict['for']):
             self.create_finite_loop_entity(node)
 
-        if isinstance(node, self.ast_elements_dict['while']):
+        elif isinstance(node, self.ast_elements_dict['while']):
             self.create_infinite_loop_entity(node)
 
-        if isinstance(node, self.ast_elements_dict['if']):
+        elif isinstance(node, self.ast_elements_dict['if']):       
             field_node = FieldNode("if", ast_node=node, is_loop=False)
             if self.entities.get("if") is None:
                 field_node.set_name("if1")
@@ -292,12 +313,38 @@ class PythonDW:
             else:
                 field_node.set_name('if' + str(len(self.entities["if"]) + 1))
                 self.entities["if"].append(field_node)
+        
+        elif isinstance(node, self.ast_elements_dict['return']):       
+            field_node = FieldNode("return", ast_node=node, is_loop=False)
+            if self.entities.get("return") is None:
+                field_node.set_name("return1")
+                self.entities["return"] = [field_node]
+            else:
+                field_node.set_name('return' + str(len(self.entities["return"]) + 1))
+                self.entities["return"].append(field_node)
 
-        if isinstance(node, self.ast_elements_dict['assign']) or \
-                isinstance(node, self.ast_elements_dict['augassign']):
-            node = node.value
-
-        if isinstance(node, self.ast_elements_dict['call']):
+        elif isinstance(node, self.ast_elements_dict['assign']):
+            
+            field_node = AssignNode("assign", ast_node=node)
+            if self.entities.get("assign") is None:
+                field_node.set_name("assign1")
+                self.entities["assign"] = [field_node]
+            else:
+                if field_node not in self.entities["assign"]:
+                    field_node.set_name('assign' + str(len(self.entities["assign"]) + 1))
+                    self.entities["assign"].append(field_node)
+        
+        elif isinstance(node, self.ast_elements_dict['augassign']):
+            field_node = AssignNode("augassign", ast_node=node)
+            if self.entities.get("augassign") is None:
+                field_node.set_name("augassign1")
+                self.entities["augassign"] = [field_node]
+            else:
+                if field_node not in self.entities["augassign"]:
+                    field_node.set_name('augassign' + str(len(self.entities["augassign"]) + 1))
+                    self.entities["augassign"].append(field_node)
+            
+        elif isinstance(node, self.ast_elements_dict['call']):
 
             if isinstance(node.func, self.ast_elements_dict['attribute']):
                 field_node = FieldNode(node.func.attr, ast_node=node,
@@ -320,6 +367,7 @@ class PythonDW:
                 self.entities[field_node.get_name()] = [field_node]
             else:
                 self.entities[field_node.get_name()].append(field_node)
+
         else:
             if isinstance(node, self.ast_elements_dict['index']):
                 field_node = FieldNode("index", ast_node=node, is_index=True)
@@ -333,18 +381,20 @@ class PythonDW:
                     isinstance(node, self.ast_elements_dict['call']):
                 self.create_field_entity(node.value)
 
+
             if field_node != {}:
                 if self.entities.get("assign_field") is None:
                     self.entities["assign_field"] = [field_node]
                 else:
                     self.entities["assign_field"].append(field_node)
 
+
     def create_finite_loop_entity(self, node):
         is_loop_already_in_entities = self.check_loop_exists(node, 'for')
 
         if is_loop_already_in_entities:
             return
-
+        
         loop_entity = LoopNode("for", ast_node=node, limited_loop=True)
         if self.entities.get("for") is None:
             loop_entity.set_name("for1")
@@ -372,20 +422,33 @@ class PythonDW:
         for node in loop.get_body():
             if isinstance(node, self.ast_elements_dict['for']):
                 self.create_finite_loop_entity(node)
-                last_added_loop = self.entities["for"][-1]
+                nestled_loop = self.get_entity_by_ast_node(node)
                 loop_entity = self.get_entity_by_name(loop.get_name())
                 relation = Relation(loop_entity, RelationTypeEnum.HASLOOP,
-                                    last_added_loop)
+                                    nestled_loop)
                 loop_entity.add_relation(relation)
             elif isinstance(node, self.ast_elements_dict['while']):
                 self.create_infinite_loop_entity(node)
-                last_added_loop = self.entities["while"][-1]
+                nestled_loop = self.get_entity_by_ast_node(node)
                 loop_entity = self.get_entity_by_name(loop.get_name())
                 relation = Relation(loop_entity, RelationTypeEnum.HASLOOP,
-                                    last_added_loop)
+                                    nestled_loop)
                 loop_entity.add_relation(relation)
-            else:
+            elif isinstance(node, self.ast_elements_dict['if']):
                 self.create_field_entity(node)
+            else:
+                self.create_field_entity(node) # i dont think we need this
+
+    """ACCESSING ENTITIES FUNCTIONS"""
+
+    def get_entities_by_type(self, key):
+        if key in self.entities:
+            return self.entities[key]
+        else:
+            return []
+    
+    def verify_instance(self, node, type):
+        return isinstance(node, self.ast_elements_dict[type])
 
     """ Returning strings functions """
 
